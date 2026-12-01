@@ -1,0 +1,100 @@
+{
+  "name": "direct-push",
+  "version": "1.0.0",
+  "description": "Push notifications from your own backend: straight to Apple (APNs), Google (FCM HTTP v1) and browsers (Web Push), with no Firebase Admin SDK, no Expo, no third-party service and zero dependencies. A device registry and an outbox with retries on SQLite, Postgres (Supabase, Neon) or Cloudflare D1; Node, Deno, Bun, Workers. Clients for iOS (Swift), Android (Kotlin) and the web.",
+  "keywords": [
+    "android",
+    "apns",
+    "cloudflare-workers",
+    "d1",
+    "deno",
+    "fcm",
+    "firebase-cloud-messaging",
+    "ios",
+    "kotlin",
+    "live-activities",
+    "notifications",
+    "postgres",
+    "push",
+    "push-notifications",
+    "self-hosted",
+    "service-worker",
+    "sqlite",
+    "supabase",
+    "swift",
+    "vapid",
+    "web-push"
+  ],
+  "license": "MIT",
+  "author": "Guille Cura",
+  "homepage": "https://github.com/guillecura/direct-push",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/guillecura/direct-push.git"
+  },
+  "bugs": "https://github.com/guillecura/direct-push/issues",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "direct-push": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
+    },
+    "./sqlite": {
+      "types": "./dist/sqlite.d.ts",
+      "default": "./dist/sqlite.js"
+    },
+    "./d1": {
+      "types": "./dist/d1.d.ts",
+      "default": "./dist/d1.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "default": "./dist/worker.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./sw": {
+      "types": "./dist/sw.d.ts",
+      "default": "./dist/sw.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:deno": "deno test --no-lock --allow-env --allow-net test/deno/",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  // direct-push/sw as a service worker written in TypeScript sees it: the WebWorker library alone (it can't be
+  // loaded with the DOM one) and no Node types. test/browser-types.test.ts runs it.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "WebWorker"],
+    "types": [],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "files": ["sw.ts"]
+}

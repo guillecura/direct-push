@@ -1,0 +1,20 @@
+name = "push"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# npx wrangler d1 create push   → paste its database_id here
+[[d1_databases]]
+binding = "DB"
+database_name = "push"
+database_id = "REPLACE-WITH-YOUR-DATABASE-ID"
+
+# Only wakes it: what goes out, and when, is the outbox's.
+[triggers]
+crons = ["* * * * *"]
+
+# The services and the app's sign-in, as secrets:
+#   npx wrangler secret put FCM_SERVICE_ACCOUNT < service-account.json
+#   npx wrangler secret put VAPID_PUBLIC_KEY      (and VAPID_PRIVATE_KEY, VAPID_SUBJECT)
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put ADMIN_TOKEN           (POST /push/messages, from another backend)
+# No APNS_* here: a Worker's fetch can't reach APNs (HTTP/2 only). iOS devices go to a server that can.

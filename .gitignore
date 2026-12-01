@@ -1,0 +1,22 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+.env
+.env.*
+*.db
+*.db-*
+coverage
+.DS_Store
+.build/
+.swiftpm/
+Package.resolved
+clients/android/.gradle/
+clients/android/build/
+clients/android/.kotlin/
+clients/android/local.properties
+# Keys never belong here: an APNs .p8, a Firebase service account or an app's Firebase config.
+*.p8
+service-account*.json
+google-services.json
+GoogleService-Info.plist

@@ -1,0 +1,29 @@
+# A tag vX.Y.Z publishes that version to npm. npm takes it from this workflow alone (trusted publishing: no token
+# kept anywhere), with provenance. Swift Package Manager and JitPack read the tag themselves.
+#
+# The first version can't come from here: npm needs the package to exist before a trusted publisher can be set for
+# it, and provenance needs the repository to be public. So, once: the repository goes public, a placeholder version
+# (0.0.0-stage, never the first real one, which its tag would then fail to publish again) is published by hand, and
+# the trusted publisher is set on npmjs.com for this file (shortly before the tag: one no publish has used expires).
+# From then on a tag is enough.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  id-token: write
+concurrency: { group: release }
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org", cache: npm }
+      - run: npm install -g npm@latest          # trusted publishing needs a recent npm CLI
+      - name: The tag is package.json's version
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      # prepublishOnly runs the typecheck, the tests and the build first.
+      - run: npm publish --provenance --access public

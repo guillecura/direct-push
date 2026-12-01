@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Android 13 and later: asked at runtime (PermissionRequester), never at install. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+            FCM hands its messages and new tokens to the highest-priority MESSAGING_EVENT service of the app. This one
+            sits above firebase-messaging's own (-500) and below an app's (0): it works with nothing declared, and an
+            app that declares a subclass of it (or a service of its own) takes over without removing this one.
+        -->
+        <service
+            android:name="io.directpush.DirectPushService"
+            android:exported="false">
+            <intent-filter android:priority="-400">
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
