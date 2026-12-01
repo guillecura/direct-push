@@ -26,4 +26,8 @@ jobs:
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: npm ci
       # prepublishOnly runs the typecheck, the tests and the build first.
-      - run: npm publish --provenance --access public
+      - name: Publish, unless this version is already on npm (the first one is published by hand)
+        run: |
+          V=$(node -p 'require("./package.json").version')
+          if npm view "direct-push@$V" version >/dev/null 2>&1; then echo "direct-push@$V is already on npm"; exit 0; fi
+          npm publish --provenance --access public
