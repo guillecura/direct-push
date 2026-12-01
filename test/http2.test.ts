@@ -411,8 +411,9 @@ test("an idle session lets the process exit; a request in flight keeps it alive 
     import { http2Fetch } from ${JSON.stringify(module)};
     const fetch = http2Fetch();
     const res = await fetch(process.env.ORIGIN + "/");
-    console.log(res.status, await res.text(), fetch.sessions);
-    ${close ? 'await fetch.close(); console.log("closed", fetch.sessions);' : ""}
+    // One string: console.log colours numbers when the test runner runs in a terminal (FORCE_COLOR).
+    console.log(\`\${res.status} \${await res.text()} \${fetch.sessions}\`);
+    ${close ? 'await fetch.close(); console.log("closed " + fetch.sessions);' : ""}
   `;
   const node = async (close: boolean) => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script(close)], { env: { ...process.env, ORIGIN: srv.origin } });
