@@ -31,6 +31,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * DirectPush.register(this, onToken = { device -> api.saveDevice(device.token) }, onWithdraw = { token -> api.deleteDevice(token) })
  *
  * DirectPush.recheck(this)                   // in onStart: the token follows a switch flipped in the system's settings
+ * DirectPush.devices(this)                   // the account's devices on the server, this phone marked (isThisPhone)
+ * DirectPush.setEnabled(this, false)         // this phone's switch in the app: the server keeps it, and skips it
  * DirectPush.unregister(this)                // at sign-out, before the session ends
  * DirectPush.opened(intent)?.let(::route)    // in onCreate (savedInstanceState == null) and onNewIntent: a tapped push's data
  * ```
@@ -57,6 +59,17 @@ object DirectPush {
     )
 
     @Volatile private var shared: Registrar? = null
+
+    /** The direct-push server [register] was given, for [devices] and [setEnabled]; in memory, gone at sign-out. */
+    private class Server(val url: String, val locale: () -> String?, val headers: suspend () -> Map<String, String>)
+
+    @Volatile private var server: Server? = null
+
+    /**
+     * The last registration's withdrawal, kept from the moment [register] is called: its work is queued, and a
+     * sign-out that runs before it (an app opened and signed out at once) must still reach the backend.
+     */
+    @Volatile private var withdrawal: (suspend (String) -> Unit)? = null
 
     private fun registrar(context: Context): Registrar {
         shared?.let { return it }
@@ -148,6 +161,10 @@ object DirectPush {
      * Hands this phone's [Device] to [onToken] now and at each renewal, while notifications are allowed (FCM gives a
      * token without the permission, and a phone that can't show pushes must not count as one that receives them).
      * Call it at every launch with a session and at sign-in; the work runs in the background and a failure is logged.
+     *
+     * Call it in Application.onCreate rather than in an activity: Android runs that in the background process FCM
+     * starts for a token renewal too, so the new token reaches the backend from there. Registered only in an
+     * activity, a renewal waits for the app's next launch (sending it takes the app's session).
      */
     @JvmStatic
     fun register(context: Context, onToken: suspend (Device) -> Unit) {
@@ -169,7 +186,8 @@ object DirectPush {
      * [register] with a direct-push server: `POST` [url] (its `/devices` route, e.g.
      * `https://api.example.com/push/devices`) with the device and its [locale], and `DELETE` [url] to withdraw (with
      * `onlyEnabled` when notifications were turned off, so a device switched off in the app keeps its switch).
-     * [headers] is asked before each call, so a session token is always the current one.
+     * [headers] is asked before each call, so a session token is always the current one. The server is kept (in
+     * memory, until [unregister]) for [devices] and [setEnabled].
      */
     @JvmStatic
     fun register(
@@ -181,7 +199,7 @@ object DirectPush {
         val send: suspend (Device) -> Unit = { device -> Http.send("POST", url, device.json(locale()), headers()) }
         val withdraw: suspend (String) -> Unit = { token -> Http.send("DELETE", url, tokenJson(token), headers()) }
         val permissionOff: suspend (String) -> Unit = { token -> Http.send("DELETE", url, tokenJson(token, onlyEnabled = true), headers()) }
-        start(context, send, withdraw, permissionOff)
+        start(context, send, withdraw, permissionOff, Server(url, locale, headers))
     }
 
     private fun start(
@@ -189,9 +207,12 @@ object DirectPush {
         onToken: suspend (Device) -> Unit,
         onWithdraw: (suspend (String) -> Unit)?,
         onPermissionOff: (suspend (String) -> Unit)? = onWithdraw,
+        server: Server? = null,
     ) {
         val registrar = registrar(context)
         val ticket = registrar.takeTicket()
+        this.withdrawal = onWithdraw
+        this.server = server
         scope.launch { registrar.start(onToken, onWithdraw, ticket, onPermissionOff) }
     }
 
@@ -207,11 +228,69 @@ object DirectPush {
 
     /**
      * Sign-out: withdraws this phone's token (through [register]'s `onWithdraw`) and stops sending renewals. Await it
-     * before ending the session, which the backend may need to accept the withdrawal; it throws when that failed.
+     * before ending the session, which the backend may need to accept the withdrawal; it throws when that failed, and
+     * may be called again then.
+     *
+     * It needs a [register] called in this process (its work may still be queued). An app that can sign out in a
+     * process that never registered (it registers only at sign-in, or only in some activity) calls the form with the
+     * server's url instead, which withdraws the token sent in an earlier launch all the same.
      */
     suspend fun unregister(context: Context) {
-        registrar(context).unregister()
+        signOut(context, withdrawal)
     }
+
+    /**
+     * [unregister] from a direct-push server: `DELETE` [url] (its `/devices` route, as given to [register]) with the
+     * token this phone last sent, even when [register] never ran in this process. A registration in this process
+     * withdraws through its own `onWithdraw` first. [headers] are the session's, still valid.
+     */
+    suspend fun unregister(context: Context, url: String, headers: Map<String, String> = emptyMap()) {
+        val delete: suspend (String) -> Unit = { token -> Http.send("DELETE", url, tokenJson(token), headers) }
+        signOut(context, withdrawal ?: delete)
+    }
+
+    private suspend fun signOut(context: Context, fallback: (suspend (String) -> Unit)?) {
+        val before = withdrawal
+        registrar(context).unregister(fallback)
+        // Forgotten once the sign-out went through (one that threw keeps them for a retry), unless a newer
+        // registration came in meanwhile.
+        if (withdrawal === before) {
+            withdrawal = null
+            server = null
+        }
+    }
+
+    // MARK: The account's devices
+
+    /**
+     * The signed-in account's devices on the direct-push server given to [register] (`GET` its url): this phone,
+     * marked [ServerDevice.isThisPhone], and the others. Throws a [DirectPushException] when [register] wasn't
+     * called with a server's url in this process (or the app signed out), or when the server refused.
+     */
+    suspend fun devices(context: Context): List<ServerDevice> {
+        val server = server ?: throw notRegistered()
+        val text = Http.get(server.url, server.headers())
+        return serverDevices(text, registrar(context).token)
+    }
+
+    /**
+     * This phone's switch in the app: off, the server keeps the device but sends it nothing (the person's choice,
+     * which turning notifications off and on in the system's settings leaves as it is); on, it gets pushes again.
+     * Answers the device as the server has it now. Throws a [DirectPushException] when [register] wasn't called with a
+     * server's url, when this phone's token isn't on the server (not registered yet, or notifications are off: it
+     * can't be switched on without them), or when the server refused.
+     */
+    suspend fun setEnabled(context: Context, enabled: Boolean): ServerDevice {
+        val server = server ?: throw notRegistered()
+        // In turn with the registrations, so a renewal can't put the old token back on the server.
+        return registrar(context).withToken { token ->
+            val text = Http.send("POST", server.url, Device(token).json(server.locale(), enabled), server.headers())
+            registeredDevice(text, token)
+        }
+    }
+
+    private fun notRegistered() =
+        DirectPushException("No direct-push server: call DirectPush.register(context, url, …) first (and not signed out since)")
 
     /**
      * FCM's new token, for apps whose own FirebaseMessagingService doesn't extend [DirectPushService]: call it from

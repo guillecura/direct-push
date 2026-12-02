@@ -109,6 +109,9 @@ public final class DirectPush: NSObject, UNUserNotificationCenterDelegate {
     /// Bumped by each sign-out: a registration that runs late (its headers took a session refresh) finds it changed
     /// and sends nothing, so it never brings back the account that left.
     private(set) var generation = 0
+    /// The server `register(to:)` was given and how to sign in to it, for `devices()` and `setEnabled(_:)`; nil
+    /// while signed out.
+    var server: Server?
 
     private var waitingToken: String?
     private var waitingOpened: Opened?
@@ -307,6 +310,7 @@ public final class DirectPush: NSObject, UNUserNotificationCenterDelegate {
         generation += 1
         onToken = nil
         onWithdraw = nil
+        server = nil
         lastAllowed = nil
         waitingToken = lastToken
         await sending?.value

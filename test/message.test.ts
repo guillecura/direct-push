@@ -69,3 +69,10 @@ test("lifetime: a day unless given; a Date or milliseconds; one already past is 
   assert.deepEqual(lifetime({ expiresAt: NOW + 60_000 }, NOW), { ttl: 60, until: NOW / 1000 + 60 });
   assert.deepEqual(lifetime({ expiresAt: NOW - 1 }, NOW), { ttl: 0, until: 0 });
 });
+
+test("apns.payload is the body as it is: a Wallet pass update is {} to the pass type id", () => {
+  const r = apnsRequest({ title: "ignored", data: { a: "1" }, apns: { topic: "pass.com.example.card", payload: {} } }, TOPIC, NOW);
+  assert.equal(r.body, "{}");
+  assert.equal(r.topic, "pass.com.example.card");
+  assert.equal(r.headers["apns-topic"], "pass.com.example.card");
+});

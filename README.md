@@ -196,7 +196,7 @@ await push.send(devices, {
 | `priority` | `apns-priority` 10, or 5 for `normal` | `android.priority` `HIGH` or `NORMAL` | `Urgency` `high` or `normal` |
 | `expiresAt` | `apns-expiration` | `android.ttl` (four weeks at most) | `TTL` |
 | `silent` | `content-available`, push type `background`, priority 5 | data only: the app's service gets it, nothing shows | skipped (`silent-not-supported`): browsers take no push that shows nothing |
-| `apns`, `fcm`, `web` | `pushType`, `topic`, `aps` and `headers`, merged last | `android` and `data`, merged last | `tag`, `icon`, `badge`, `ttl`, `requireInteraction`, `actions` |
+| `apns`, `fcm`, `web` | `pushType`, `topic`, `aps` and `headers`, merged last; `payload`, the whole body as it is (a Wallet pass update is `{}` to the pass type id) | `android` and `data`, merged last | `tag`, `icon`, `badge`, `ttl`, `requireInteraction`, `actions` |
 
 A push lives a day unless `expiresAt` (a `Date`, or milliseconds) says otherwise; one already past is delivered now or never. On APNs, `sound`, `badge`, `threadId`, `category` and `image` go on an alert (the default push type) only, and a silent push carries none of them anywhere. Null values in `data` are left out everywhere.
 
@@ -386,6 +386,8 @@ button.onclick = async () => {
 };
 ```
 
+`register(url, device, { enabled })` and `setEnabled(url, device, enabled)` set the device's switch in the app (off: still registered, sent nothing), `devices(url)` lists the account's devices (this browser's `token` is its endpoint), and `unregister(url, device, { onlyEnabled: true })` is for notifications turned off in the browser rather than a sign-out.
+
 ```js
 // sw.js, bundled with the rest of the app
 import { onNotificationClick, onPush, onSubscriptionChange } from "direct-push/sw";
@@ -441,13 +443,15 @@ await push.recheck()
 try await push.unregister(from: devices) { ["Authorization": "Bearer \(try await session.accessToken())"] }
 ```
 
-The device goes up with `env` left out, so the server learns it from APNs instead of a guess from the build (`DirectPush.apnsEnvironment()` reads it from the embedded provisioning profile, for an app that wants to say). The token follows the permission: refused at a launch or a sign-in, or turned off by the time `recheck()` looks, it is withdrawn (`DELETE` with `onlyEnabled`, so a device switched off in the app stays off); an app that relies on silent pushes, which need no permission, sets `followsPermission = false`. A sign-out waits for a registration still on its way, so it can't land after the `DELETE` and give the device back to the account that left. The delegate methods are the completion-handler ones, finished on the main thread: the `async` ones crashed apps on taps from the Lock Screen. A tap or a token that comes before its callback is set waits for it. `onForeground`, `onSilent` (a `content-available` push: the `remote-notification` background mode, and the app delegate forwarding `didReceiveRemoteNotification`), `onWithdraw` (with `onToken`, for a backend of your own), `onError`, `presentInForeground` and `setBadge` are there too.
+`onOpen` and `Received` hand every data value over as a String, as FCM does on Android: a number or a bool in the payload comes as `"3"` or `"true"`, a nested object or array as its JSON text, so the app parses what it needs.
+
+The device goes up with `env` left out, so the server learns it from APNs instead of a guess from the build (`DirectPush.apnsEnvironment()` reads it from the embedded provisioning profile, for an app that wants to say). The token follows the permission: refused at a launch or a sign-in, or turned off by the time `recheck()` looks, it is withdrawn (`DELETE` with `onlyEnabled`, so a device switched off in the app stays off); an app that relies on silent pushes, which need no permission, sets `followsPermission = false`. A sign-out waits for a registration still on its way, so it can't land after the `DELETE` and give the device back to the account that left. The delegate methods are the completion-handler ones, finished on the main thread: the `async` ones crashed apps on taps from the Lock Screen. A tap or a token that comes before its callback is set waits for it. `onForeground`, `onSilent` (a `content-available` push: the `remote-notification` background mode, and the app delegate forwarding `didReceiveRemoteNotification`), `onWithdraw` (with `onToken`, for a backend of your own), `onError`, `presentInForeground` and `setBadge` are there too, and, with `register(to:)`, `devices()`, `isThisDevice(_:)` and `setEnabled(_:)` for the switch in the app.
 
 **Kotlin** (the app needs Firebase set up: its `google-services.json` and plugin, or `DirectPush.initialize(…)` with the same values)
 
 ```kotlin
 // settings.gradle.kts: dependencyResolutionManagement { repositories { maven("https://jitpack.io") } }
-// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.0")
+// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.1")
 import io.directpush.DirectPush
 import io.directpush.PermissionRequester
 
@@ -464,6 +468,8 @@ DirectPush.opened(intent)?.let(router::open)                   // in onCreate an
 // Signing out (it suspends), while the session still works.
 DirectPush.unregister(context)
 ```
+
+`DirectPush.unregister(context, url, headers)` signs out in a process that never registered. With `register(context, url, …)`, `DirectPush.devices(context)` lists the account's devices (`isThisPhone` marks this one) and `DirectPush.setEnabled(context, enabled)` is the switch in the app.
 
 The library's manifest asks for `POST_NOTIFICATIONS` and declares `DirectPushService`, which shows the pushes that arrive while the app is open the way the system shows the others (the payload's channel, the manifest's default icon and colour, the data on the tap, which starts the activity as FCM's own taps do, whatever its launch mode); extend it for `onSilent` and the rest, and declare the subclass. FCM gives a token without the permission, so the client sends it only while notifications are allowed and withdraws it when they stop being (sparing a device switched off in the app). `PermissionRequester.status` tells a prompt that still shows (never asked, refused once, dismissed) from one refused for good. Without Firebase set up nothing crashes: `DirectPush.token()` throws a `DirectPushException` that says what is missing.
 

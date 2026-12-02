@@ -174,6 +174,11 @@ export interface RegisterOptions {
   method?: string;
   /** The language the server writes this device's pushes in. */
   locale?: string;
+  /**
+   * The device's switch in the app ("Receive notifications on this device"): false keeps it registered but sent
+   * nothing. Left out, the server keeps what it had (on, for a new device).
+   */
+  enabled?: boolean;
   /** For a server on another origin that reads a cookie: `"include"`. */
   credentials?: RequestCredentials;
   fetch?: typeof fetch;
@@ -192,13 +197,50 @@ export class RegisterError extends Error {
 }
 
 /**
- * Sends the device to a server, as JSON (the device, and `locale` when given): what `direct-push/server` takes at
+ * Sends the device to a server, as JSON (the device, and `locale` and `enabled` when given): what `direct-push/server` takes at
  * `POST {basePath}/devices`. Registering the same device again only refreshes it. Gives the response; throws a
  * `RegisterError` for any status but 2xx.
  */
 export function register(url: string | URL, device: Device, options: RegisterOptions = {}): Promise<Response> {
-  const body = options.locale ? { ...device, locale: options.locale } : device;
+  const body: Record<string, unknown> = { ...device };
+  if (options.locale) body.locale = options.locale;
+  if (typeof options.enabled === "boolean") body.enabled = options.enabled;
   return call(url, options.method ?? "POST", body, options);
+}
+
+/** The device's switch in the app, on or off: `register` with `enabled`. */
+export function setEnabled(
+  url: string | URL,
+  device: Device,
+  enabled: boolean,
+  options: Omit<RegisterOptions, "method" | "enabled"> = {},
+): Promise<Response> {
+  return register(url, device, { ...options, enabled });
+}
+
+/** A device of the account, as `GET {basePath}/devices` lists them (a browser's keys left out). */
+export interface ServerDevice {
+  id: string;
+  platform: Device["platform"];
+  /** The APNs or FCM token, or the browser's endpoint. */
+  token: string;
+  env: "production" | "sandbox" | null;
+  locale: string | null;
+  enabled: boolean;
+  /** Milliseconds since 1970. */
+  createdAt: number;
+  /** When it last registered, in milliseconds since 1970. */
+  updatedAt: number;
+}
+
+/**
+ * The account's devices, from `GET {basePath}/devices`: to show its phones and browsers, or to tell whether another
+ * of them receives. This browser is the one whose `token` is its endpoint (`current()`'s).
+ */
+export async function devices(url: string | URL, options: Omit<RegisterOptions, "method" | "locale" | "enabled"> = {}): Promise<ServerDevice[]> {
+  const res = await call(url, "GET", undefined, options);
+  const list = ((await res.json()) as { devices?: unknown }).devices;
+  return Array.isArray(list) ? (list as ServerDevice[]) : [];
 }
 
 /**
@@ -208,16 +250,25 @@ export function register(url: string | URL, device: Device, options: RegisterOpt
 export function unregister(
   url: string | URL,
   device: Device | string,
-  options: Omit<RegisterOptions, "method" | "locale"> = {},
+  options: Omit<RegisterOptions, "method" | "locale" | "enabled"> & {
+    /**
+     * Only if the device is switched on: notifications turned off in the browser, not a sign-out. A device the person
+     * switched off in the app stays, so turning notifications back on finds it as they left it.
+     */
+    onlyEnabled?: boolean;
+  } = {},
 ): Promise<Response> {
   const token = typeof device === "string" ? device : device.platform === "web" ? device.endpoint : device.token;
-  return call(url, "DELETE", { token }, options);
+  return call(url, "DELETE", options.onlyEnabled ? { token, onlyEnabled: true } : { token }, options);
 }
 
 async function call(url: string | URL, method: string, body: unknown, options: RegisterOptions): Promise<Response> {
   const headers = new Headers(options.headers);
-  if (!headers.has("content-type")) headers.set("content-type", "application/json");
-  const init: RequestInit = { method, headers, body: JSON.stringify(body) };
+  const init: RequestInit = { method, headers };
+  if (body !== undefined) {
+    if (!headers.has("content-type")) headers.set("content-type", "application/json");
+    init.body = JSON.stringify(body);
+  }
   if (options.credentials) init.credentials = options.credentials;
   const res = await (options.fetch ?? fetch)(url, init);
   if (!res.ok) {

@@ -91,6 +91,8 @@ final class DirectPushTests: XCTestCase {
         XCTAssertEqual(String(decoding: body, as: UTF8.self), #"{"env":"production","locale":"es","platform":"apns","token":"ab01"}"#)
         let bare = try DirectPush.registration(DirectPush.Device(token: "ab01"), locale: nil)
         XCTAssertEqual(String(decoding: bare, as: UTF8.self), #"{"platform":"apns","token":"ab01"}"#)
+        let off = try DirectPush.registration(DirectPush.Device(token: "ab01"), locale: "es", enabled: false)
+        XCTAssertEqual(String(decoding: off, as: UTF8.self), #"{"enabled":false,"locale":"es","platform":"apns","token":"ab01"}"#)
     }
 
     // MARK: Payloads
@@ -444,6 +446,83 @@ final class DirectPushTests: XCTestCase {
         _ = try await Self.requests(log, 1)
         try await again.unregister(from: url, session: Stub.session)
         XCTAssertEqual(log.all.map { "\($0.method ?? "?") \($0.body)" }, [#"POST {"platform":"apns","token":"beef"}"#, #"DELETE {"token":"beef"}"#])
+    }
+
+    // MARK: The account's devices
+
+    /// `GET …/devices` as the server answers it: every platform, epoch milliseconds, nulls for what isn't known.
+    @MainActor
+    func testDevicesListsTheAccountsDevices() async throws {
+        Stub.answer = { request, body in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.absoluteString, "https://api.example.com/push/devices")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer jwt")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Content-Type"), "a GET has no body")
+            XCTAssertTrue(body.isEmpty)
+            return (200, #"""
+            {"devices":[
+              {"id":"d1","platform":"apns","token":"beef","env":"sandbox","locale":"es","enabled":true,"createdAt":1700000000000,"updatedAt":1700000000500},
+              {"id":"d2","platform":"fcm","token":"f:cm","env":null,"locale":null,"enabled":false,"createdAt":1600000000000,"updatedAt":1600000000000},
+              {"id":"d3","platform":"web","token":"https://push.example.com/x","env":null,"locale":"en-US","enabled":true,"createdAt":0,"updatedAt":0}
+            ]}
+            """#)
+        }
+        let push = DirectPush(load: { "beef" }, save: { _ in })
+        push.register(to: URL(string: "https://api.example.com/push/devices")!, locale: nil, session: Stub.session) {
+            ["Authorization": "Bearer jwt"]
+        }
+        let devices = try await push.devices()
+        XCTAssertEqual(devices, [
+            DirectPush.ServerDevice(id: "d1", platform: "apns", token: "beef", env: .sandbox, locale: "es", enabled: true,
+                                    createdAt: Date(timeIntervalSince1970: 1_700_000_000), updatedAt: Date(timeIntervalSince1970: 1_700_000_000.5)),
+            DirectPush.ServerDevice(id: "d2", platform: "fcm", token: "f:cm", enabled: false,
+                                    createdAt: Date(timeIntervalSince1970: 1_600_000_000), updatedAt: Date(timeIntervalSince1970: 1_600_000_000)),
+            DirectPush.ServerDevice(id: "d3", platform: "web", token: "https://push.example.com/x", locale: "en-US",
+                                    createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0)),
+        ])
+        XCTAssertEqual(devices.filter(push.isThisDevice).map(\.id), ["d1"])
+    }
+
+    @MainActor
+    func testSetEnabledPostsThisDevice() async throws {
+        let (push, asked, _) = phone(.authorized, kept: "beef")
+        push.environment = .production
+        push.register(to: URL(string: "https://api.example.com/push/devices")!, locale: "es", session: Stub.session) { [:] }
+        try await push.setEnabled(false)
+        try await push.setEnabled(true)
+        XCTAssertEqual(asked.all.map { "\($0.method ?? "?") \($0.body)" }, [
+            #"POST {"enabled":false,"env":"production","locale":"es","platform":"apns","token":"beef"}"#,
+            #"POST {"enabled":true,"env":"production","locale":"es","platform":"apns","token":"beef"}"#,
+        ])
+    }
+
+    @MainActor
+    func testDevicesAndTheSwitchNeedARegistrationAndAToken() async throws {
+        let (push, asked, _) = phone(.authorized)
+        let url = URL(string: "https://api.example.com/push/devices")!
+        await XCTAssertThrows(.notRegistered) { try await push.devices() }
+        await XCTAssertThrows(.notRegistered) { try await push.setEnabled(false) }
+
+        push.register(to: url, locale: nil, session: Stub.session) { [:] }
+        await XCTAssertThrows(.noToken) { try await push.setEnabled(false) }
+
+        // Signed out: the server and the account are forgotten.
+        push.didRegister(deviceToken: Data([0xBE, 0xEF]))
+        try await push.unregister(from: url, session: Stub.session)
+        await XCTAssertThrows(.notRegistered) { try await push.devices() }
+        await XCTAssertThrows(.notRegistered) { try await push.setEnabled(true) }
+        XCTAssertFalse(asked.all.contains { $0.body.contains("enabled") })
+    }
+
+    @MainActor
+    func XCTAssertThrows(_ expected: DirectPush.ClientError, _ body: () async throws -> some Any,
+                         file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            _ = try await body()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? DirectPush.ClientError, expected, file: file, line: line)
+        }
     }
 
     func testServerErrors() async {

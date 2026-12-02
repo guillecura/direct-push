@@ -184,4 +184,75 @@ class RegistrarTest {
             assertEquals(listOf("newer t1"), phone.calls)
         }
     }
+
+    @Test fun aSignOutBeforeTheQueuedRegistrationRanStillWithdraws() = runBlocking<Unit> {
+        // Opened and signed out at once: register()'s work is still queued, so the withdrawal kept at the call does it.
+        val phone = Phone(remembered = "t1")
+        val ticket = phone.registrar.takeTicket()
+        phone.registrar.unregister(fallback = { phone.calls += "withdraw $it" })
+        phone.registrar.start(onToken = { phone.calls += "register ${it.token}" }, onWithdraw = null, ticket = ticket)
+        assertEquals(listOf("withdraw t1"), phone.calls)
+        assertNull(phone.memory.token)
+    }
+
+    @Test fun aSignOutInAProcessThatNeverRegisteredWithdrawsTheRememberedToken() = runBlocking<Unit> {
+        // unregister(context, url): the token an earlier launch sent goes, though nothing registered in this one.
+        val phone = Phone(remembered = "t1")
+        phone.registrar.unregister(fallback = { phone.calls += "withdraw $it" })
+        assertEquals(listOf("withdraw t1"), phone.calls)
+        assertNull(phone.memory.token)
+    }
+
+    @Test fun theRegistrationsOwnWithdrawalComesFirst() = runBlocking<Unit> {
+        val phone = Phone()
+        phone.start()
+        phone.registrar.unregister(fallback = { phone.calls += "fallback $it" })
+        assertEquals(listOf("register fcm t1", "withdraw t1"), phone.calls)
+    }
+
+    @Test fun withNoWayToWithdrawTheTokenStaysForASignOutThatHasOne() = runBlocking<Unit> {
+        val phone = Phone(remembered = "t1")
+        phone.registrar.unregister()
+        assertTrue(phone.calls.isEmpty())
+        assertEquals("t1", phone.memory.token)
+        phone.registrar.unregister(fallback = { phone.calls += "withdraw $it" })
+        assertEquals(listOf("withdraw t1"), phone.calls)
+    }
+
+    @Test fun aFailedSignOutCanBeTriedAgain() = runBlocking<Unit> {
+        val phone = Phone(remembered = "t1")
+        val failed = runCatching { phone.registrar.unregister(fallback = { throw IllegalStateException("offline") }) }
+        assertTrue(failed.isFailure)
+        assertEquals("t1", phone.memory.token)
+        phone.registrar.unregister(fallback = { phone.calls += "withdraw $it" })
+        assertEquals(listOf("withdraw t1"), phone.calls)
+        assertNull(phone.memory.token)
+    }
+
+    @Test fun aRenewalInAColdBackgroundProcessGoesOutWithTheRegistrationThere() = runBlocking<Unit> {
+        // FCM starts the process for onNewToken; Application.onCreate registered first, its work queued. Whichever of
+        // the two runs first, the backend ends with the new token and without the old one.
+        for (renewalFirst in listOf(true, false)) {
+            val phone = Phone(remembered = "t1", token = "t2")
+            if (renewalFirst) phone.registrar.newToken("t2")
+            phone.start()
+            if (!renewalFirst) phone.registrar.newToken("t2")
+            assertEquals(listOf("withdraw t1", "register fcm t2"), phone.calls.take(2))
+            assertTrue(phone.calls.drop(2).all { it == "register fcm t2" })
+            assertEquals("t2", phone.memory.token)
+        }
+    }
+
+    @Test fun theSwitchNeedsTheTokenTheServerHas() = runBlocking<Unit> {
+        // setEnabled: never registered, or withdrawn because notifications are off, there is nothing to switch.
+        val phone = Phone(allowed = false, remembered = "t1")
+        phone.start()
+        val missing = runCatching { phone.registrar.withToken { it } }.exceptionOrNull()
+        assertTrue(missing is DirectPushException)
+
+        phone.allowed = true
+        phone.start()
+        assertEquals("t1", phone.registrar.withToken { it })
+        assertEquals("t1", phone.registrar.token)
+    }
 }

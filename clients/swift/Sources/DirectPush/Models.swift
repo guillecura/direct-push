@@ -50,6 +50,71 @@ extension DirectPush {
         }
     }
 
+    /// One of the account's devices as a direct-push server lists them (`devices()`): this phone, the account's other
+    /// phones and browsers, whatever their platform.
+    ///
+    /// The server's `createdAt` and `updatedAt` are milliseconds since 1970; they come here as Dates.
+    public struct ServerDevice: Decodable, Hashable, Identifiable, Sendable {
+        public let id: String
+        /// `apns`, `fcm` or `web`.
+        public let platform: String
+        /// The APNs or FCM token, or a browser's endpoint.
+        public let token: String
+        /// APNs only, once known; nil for the others.
+        public let env: Environment?
+        /// The language the server writes this device's pushes in; nil when its app sent none.
+        public let locale: String?
+        /// The in-app switch (`setEnabled(_:)`): off, the account's pushes skip this device.
+        public let enabled: Bool
+        public let createdAt: Date
+        /// When it last registered, which every launch with notifications allowed does: how recently it was in use.
+        public let updatedAt: Date
+
+        public init(id: String, platform: String, token: String, env: Environment? = nil, locale: String? = nil,
+                    enabled: Bool = true, createdAt: Date, updatedAt: Date) {
+            self.id = id
+            self.platform = platform
+            self.token = token
+            self.env = env
+            self.locale = locale
+            self.enabled = enabled
+            self.createdAt = createdAt
+            self.updatedAt = updatedAt
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, platform, token, env, locale, enabled, createdAt, updatedAt
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            platform = try c.decode(String.self, forKey: .platform)
+            token = try c.decode(String.self, forKey: .token)
+            // An environment this client doesn't know is unknown, not a list that fails to load.
+            env = (try? c.decodeIfPresent(Environment.self, forKey: .env)) ?? nil
+            locale = try c.decodeIfPresent(String.self, forKey: .locale)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+            createdAt = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .createdAt) / 1000)
+            updatedAt = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .updatedAt) / 1000)
+        }
+    }
+
+    /// The app asked for something this client can't do yet.
+    public enum ClientError: Error, Equatable, LocalizedError {
+        /// `devices()` or `setEnabled(_:)` before `register(to:)`, or after a sign-out: no server to ask, nor an account.
+        case notRegistered
+        /// `setEnabled(_:)` before APNs ever gave this device a token: nothing to switch.
+        case noToken
+
+        public var errorDescription: String? {
+            switch self {
+            case .notRegistered: "register(to:) first: there is no server to ask, nor an account"
+            case .noToken: "this device has no token yet: APNs hasn't given one"
+            }
+        }
+    }
+
     /// A push that arrived while the app is in front, just before it shows (or, silent, woke the app).
     public struct Received: Equatable, Sendable {
         /// The notification request's identifier (APNs' `apns-collapse-id` when the push had one).

@@ -4,8 +4,10 @@ import {
   RegisterError,
   SubscribeError,
   current,
+  devices,
   permission,
   register,
+  setEnabled,
   stale,
   subscribe,
   unregister,
@@ -325,4 +327,28 @@ test("register: uses the global fetch when none is given", async () => {
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("register: enabled goes in the body when given; setEnabled flips it; unregister with onlyEnabled says so", async () => {
+  const net = fakeFetch(() => json({ ok: true }));
+  const device = { platform: "web" as const, endpoint: "https://push.example/send/1", p256dh: "p", auth: "a" };
+  await register("https://api.example/push/devices", device, { locale: "es", enabled: false, fetch: net.fetch });
+  await setEnabled("https://api.example/push/devices", device, true, { fetch: net.fetch });
+  await unregister("https://api.example/push/devices", device, { onlyEnabled: true, fetch: net.fetch });
+  const [off, on, del] = net.calls;
+  assert.deepEqual(off!.json, { ...device, locale: "es", enabled: false });
+  assert.deepEqual([on!.method, on!.json], ["POST", { ...device, enabled: true }]);
+  assert.deepEqual([del!.method, del!.json], ["DELETE", { token: device.endpoint, onlyEnabled: true }]);
+});
+
+test("devices: GETs the account's devices with the caller's headers, no body", async () => {
+  const listed = [
+    { id: "1", platform: "web", token: "https://push.example/send/1", env: null, locale: "es", enabled: true, createdAt: 1, updatedAt: 2 },
+    { id: "2", platform: "apns", token: "ab".repeat(32), env: "production", locale: null, enabled: false, createdAt: 3, updatedAt: 4 },
+  ];
+  const net = fakeFetch(() => json({ devices: listed }));
+  assert.deepEqual(await devices("https://api.example/push/devices", { headers: { authorization: "Bearer t" }, fetch: net.fetch }), listed);
+  const [get] = net.calls;
+  assert.deepEqual([get!.method, get!.body, get!.headers.authorization, get!.headers["content-type"]], ["GET", null, "Bearer t", undefined]);
+  await assert.rejects(devices("https://api.example/push/devices", { fetch: fakeFetch(() => json({ error: "unauthorized" }, 401)).fetch }), RegisterError);
 });

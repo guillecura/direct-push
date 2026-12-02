@@ -84,6 +84,11 @@ export interface Message {
     topic?: string;
     aps?: Record<string, unknown>;
     headers?: Record<string, string>;
+    /**
+     * The whole body, sent as it is: no `aps` is built and `data`, `image` and `aps` above are left out. For pushes
+     * whose body isn't a notification's, like a Wallet pass update (`{}` to the pass type id, given as `topic`).
+     */
+    payload?: Record<string, unknown>;
   };
   /** Raw FCM: merged into the message's `android` block and its `data`. */
   fcm?: { android?: Record<string, unknown>; data?: Record<string, string> };
@@ -186,6 +191,8 @@ export interface ApnsRequest {
   limit: number;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 /** One message for APNs: its payload and headers, for the app whose bundle id is `topic`. */
 export function apnsRequest(message: Message, topic: string, now = Date.now()): ApnsRequest {
   const pushType = message.apns?.pushType ?? (message.silent ? "background" : "alert");
@@ -208,11 +215,14 @@ export function apnsRequest(message: Message, topic: string, now = Date.now()): 
 
   // The app's data sits next to `aps`; one of its own called `aps` would replace the real one, so it never goes.
   const { aps: _dropped, ...data } = compact(message.data);
-  const payload: Record<string, unknown> = {
-    aps: merge(aps, message.apns?.aps),
-    ...data,
-    ...(message.image && pushType === "alert" && !background ? { image: message.image } : {}),
-  };
+  const raw = message.apns?.payload;
+  const payload: Record<string, unknown> = isPlainObject(raw)
+    ? raw
+    : {
+        aps: merge(aps, message.apns?.aps),
+        ...data,
+        ...(message.image && pushType === "alert" && !background ? { image: message.image } : {}),
+      };
 
   const sentTo = message.apns?.topic ?? topic + (TOPIC_SUFFIX[pushType] ?? "");
   // Apple requires 5 for a background push; an alert is 10 unless it was asked to wait.

@@ -54,6 +54,8 @@ dependencies {
     // Task.await(): FCM's token is a Play services Task.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
     testImplementation("junit:junit:4.13.2")
+    // org.json is Android's own, but the JVM tests only see android.jar's stubs of it: the real one parses a device list.
+    testImplementation("org.json:json:20240303")
 }
 
 // No version here: it is the project's, from gradle.properties or JitPack's -Pversion=<tag>.

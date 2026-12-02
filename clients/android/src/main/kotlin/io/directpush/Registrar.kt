@@ -20,9 +20,15 @@ internal interface TokenMemory {
  *   app, so turning notifications back on finds it as they left it. A rotation and a sign-out forget it either way.
  * - **A rotated token withdraws the old one**, instead of leaving it to fail on the next send.
  * - **A token that arrives before [start]** (a cold start, signed out) is not lost: [start] asks FCM for the current
- *   one, and withdraws the one the backend had if it changed meanwhile.
+ *   one, and withdraws the one the backend had if it changed meanwhile. That covers the cold background process FCM
+ *   starts for a renewal too, as long as the app registers in Application.onCreate (which runs in that process,
+ *   whichever of the two gets here first). Nothing is kept for later beyond that: FCM's current token is the
+ *   pending one, and sending it takes the app's session (its headers are code, not something to persist), so
+ *   a process that never registers can only leave it to the next one that does.
  * - **[unregister] withdraws the last token sent**, read from [memory] when this process never saw it: a sign-out
- *   that missed it left the phone getting the old account's pushes.
+ *   that missed it left the phone getting the old account's pushes. It withdraws through the registration's
+ *   `onWithdraw`, or the one it is given when this process has none (a sign-out before the queued registration ran,
+ *   or in a process that never registered): without either the token stays remembered for a sign-out that can.
  *
  * One call at a time (a token renewal racing a registration would send them out of order). Pure: no Android here,
  * so it is tested on the JVM.
@@ -83,11 +89,14 @@ internal class Registrar(
         }
     }
 
-    /** Sign-out, while the session that may withdraw still exists: nothing more goes to this account. */
-    suspend fun unregister() {
+    /**
+     * Sign-out, while the session that may withdraw still exists: nothing more goes to this account. [fallback]
+     * withdraws when no registration in this process set an `onWithdraw`.
+     */
+    suspend fun unregister(fallback: (suspend (String) -> Unit)? = null) {
         generation.incrementAndGet()
         lock.withLock {
-            val withdraw = onWithdraw
+            val withdraw = onWithdraw ?: fallback
             onToken = null
             onWithdraw = null
             onPermissionOff = null
@@ -99,6 +108,21 @@ internal class Registrar(
             }
         }
     }
+
+    /**
+     * [block] with the token the backend has, in turn with the registrations (a renewal doesn't slip in between).
+     * Throws when there is none: never sent, or withdrawn because notifications are off, and then the phone must not
+     * be put back on the server from here.
+     */
+    suspend fun <T> withToken(block: suspend (String) -> T): T =
+        lock.withLock {
+            val token = memory.token
+                ?: throw DirectPushException("This phone's token isn't on the server: not registered yet, or notifications are off")
+            block(token)
+        }
+
+    /** The token the backend was last given, which is how this phone is told apart in a list of the account's devices. */
+    val token: String? get() = memory.token
 
     private suspend fun sync(token: String) {
         val send = onToken ?: return
