@@ -736,7 +736,7 @@ each("a user keeps so many devices: registering one more forgets the one registe
   await server.register("u2", { platform: "fcm", token: "someone-else" });
   for (let i = 0; i < 25; i += 1) {
     await server.register("u1", { platform: "fcm", token: `fcm-token-${String(i).padStart(2, "0")}` });
-    await tick(1);
+    await tick(5);
   }
   const mine = (await server.devices("u1")).map((d) => d.token).sort();
   assert.equal(mine.length, 20);
@@ -745,7 +745,7 @@ each("a user keeps so many devices: registering one more forgets the one registe
 
   // Registering again (every launch) keeps a device among the most recent.
   await server.register("u1", { platform: "fcm", token: "fcm-token-05" });
-  await tick(1);
+  await tick(5);
   await server.register("u1", { platform: "fcm", token: "fcm-token-new" });
   const after = (await server.devices("u1")).map((d) => d.token);
   assert.ok(after.includes("fcm-token-05") && !after.includes("fcm-token-06"));
@@ -753,7 +753,9 @@ each("a user keeps so many devices: registering one more forgets the one registe
   const few = serve(sql, undefined, { maxDevices: 2 }).server;
   for (const t of ["a-token-1", "a-token-2", "a-token-3"]) {
     await few.register("u3", { platform: "fcm", token: t });
-    await tick(1);
+    // Apart by more than a millisecond: a 1 ms timer can fire within the same one under load, and two at the same
+    // time tie for "registered longest ago".
+    await tick(5);
   }
   assert.deepEqual((await few.devices("u3")).map((d) => d.token).sort(), ["a-token-2", "a-token-3"]);
 });

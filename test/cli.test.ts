@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,7 +89,7 @@ test("send says what is missing: a platform not configured, two devices, data th
   assert.match(wrong.stderr, /service account is not JSON/);
 });
 
-test("send --web pushes to the subscription with the keys from --env-file, and prints the result", async (t) => {
+test("send --web pushes to the subscription with the keys from --env, and prints the result", async (t) => {
   const sub = await subscription();
   const received: { headers: Record<string, string | string[] | undefined>; body: Buffer }[] = [];
   const pushService = createServer((req, res) => {
@@ -112,7 +112,7 @@ test("send --web pushes to the subscription with the keys from --env-file, and p
 
   // As the browser hands it over: subscription.toJSON().
   const browser = { endpoint, expirationTime: null, keys: { p256dh: sub.device.p256dh, auth: sub.device.auth } };
-  const r = await run(["send", "--web", JSON.stringify(browser), "--title", "Hola", "--data", '{"type":"test","n":1}', "--url", "/inbox", "--env-file", envFile]);
+  const r = await run(["send", "--web", JSON.stringify(browser), "--title", "Hola", "--data", '{"type":"test","n":1}', "--url", "/inbox", "--env", envFile]);
   assert.equal(r.code, 0, r.stderr);
   const result = JSON.parse(r.stdout) as { ok: boolean; status: number; id: string };
   assert.deepEqual([result.ok, result.status, result.id], [true, 201, "https://push.example/m/1"]);
@@ -124,4 +124,105 @@ test("send --web pushes to the subscription with the keys from --env-file, and p
   assert.match(String(got.headers.authorization), new RegExp(`^vapid t=[\\w-]+\\.[\\w-]+\\.[\\w-]+, k=${keys.publicKey}$`));
   const read = await decrypt(new Uint8Array(got.body), sub.uaPublic, sub.uaPrivate, sub.auth);
   assert.deepEqual(JSON.parse(read.text), { title: "Hola", data: { type: "test", n: 1, url: "/inbox" }, url: "/inbox" });
+});
+
+/** `run` with answers typed in, one per line, in a folder of its own. */
+function runIn(cwd: string, args: string[], answers: string[]) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { PATH: process.env.PATH ?? "" } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(answers.map((a) => `${a}\n`).join(""));
+  });
+}
+
+test("init asks for each platform's keys, checks them, and writes them to the env file (keeping its other lines)", async () => {
+  const { p8, serviceAccount } = await import("./fixtures.ts");
+  const { pushFromEnv } = await import("../src/env.ts");
+  const dir = mkdtempSync(join(tmpdir(), "direct-push-init-"));
+  try {
+    writeFileSync(join(dir, "AuthKey_ABC123DEFG.p8"), (await p8()).pem);
+    writeFileSync(join(dir, "sa.json"), JSON.stringify((await serviceAccount("app-test")).account));
+    writeFileSync(join(dir, ".env"), "DATABASE_URL=postgres://x\n");
+    const r = await runIn(dir, ["init", "--no-check"], [
+      "", "nope.p8", "AuthKey_ABC123DEFG.p8", "", "team", "TEAM123456", "com.example.app", // APNs: the key id guessed from the file's name
+      "y", "'sa.json'",                                                                        // FCM, a dragged path in quotes
+      "", "nope", "you@example.com",                                                           // Web Push: an email becomes mailto:
+      "9", "",                                                                                 // where the server runs: Enter is Later
+    ]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, "", "nothing on stdout, and no secret anywhere in the output");
+    assert.match(r.stderr, /no such file/);
+    assert.match(r.stderr, /10 letters and digits/);
+    assert.match(r.stderr, /Project app-test/);
+    assert.match(r.stderr, /you@example.com or https/);
+    assert.match(r.stderr, /Where does your server run\?\n  1  My own server or VPS/);
+    assert.match(r.stderr, /supabase secrets set --env-file \.env/, "Later prints the three ways");
+    assert.match(r.stderr, /In each app's folder: npx direct-push app\n.*VAPID public key: [\w-]{87}/);
+
+    const text = readFileSync(join(dir, ".env"), "utf8");
+    assert.ok(text.startsWith("DATABASE_URL=postgres://x\n"));
+    const vars = Object.fromEntries(text.trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    assert.equal(vars.APNS_KEY_ID, "ABC123DEFG");
+    assert.equal(vars.APNS_TEAM_ID, "TEAM123456");
+    assert.equal(vars.VAPID_SUBJECT, "mailto:you@example.com");
+    assert.ok(vars.ADMIN_TOKEN && vars.CRON_SECRET);
+    const o = pushFromEnv(vars);
+    assert.ok(o.apns && o.fcm && o.web, "pushFromEnv reads all three back");
+    assert.ok(!r.stderr.includes(vars.APNS_PRIVATE_KEY!) && !r.stderr.includes(vars.ADMIN_TOKEN!));
+
+    // Again: everything is configured, so each defaults to keeping it, and nothing changes.
+    const again = await runIn(dir, ["init", "--no-check"], ["", "", "", "1"]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stderr, /Nothing to change/);
+    assert.match(again.stderr, /Your own server reads \.env; nothing to upload/);
+    assert.equal(readFileSync(join(dir, ".env"), "utf8"), text);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("app adds the client to the apps found, once: run again, it changes nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "direct-push-app-"));
+  try {
+    mkdirSync(join(dir, "web", "public"), { recursive: true });
+    writeFileSync(join(dir, "web", "package.json"), JSON.stringify({ dependencies: { react: "19" }, devDependencies: { vite: "7" } }));
+    mkdirSync(join(dir, "android", "app"), { recursive: true });
+    writeFileSync(join(dir, "android", "settings.gradle.kts"), 'dependencyResolutionManagement {\n    repositories {\n        google()\n    }\n}\ninclude(":app")\n');
+    writeFileSync(join(dir, "android", "app", "build.gradle.kts"), 'plugins {\n    id("com.android.application")\n}\n\ndependencies {\n    implementation("androidx.core:core-ktx:1.15.0")\n}\n');
+    writeFileSync(join(dir, ".env"), "VAPID_PUBLIC_KEY=" + "B".repeat(87) + "\nVAPID_PRIVATE_KEY=secret-private-value\n");
+
+    const args = ["app", "--url", "https://api.acme.dev/push/"];
+    // No terminal and no answers: every app found, the URL from the flag, the VAPID key from .env.
+    const r = await runIn(dir, args, []);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /✓ web\/public\/sw\.js/);
+    assert.match(r.stderr, /✓ android\/settings\.gradle\.kts/);
+    assert.match(r.stderr, /✓ android\/app\/build\.gradle\.kts/);
+    assert.match(r.stderr, /"https:\/\/api\.acme\.dev\/push\/devices"/);
+    assert.match(r.stderr, new RegExp(`vapidPublicKey: "${"B".repeat(87)}",`));
+    assert.ok(!r.stderr.includes("secret-private-value"));
+    const files = ["web/public/sw.js", "android/settings.gradle.kts", "android/app/build.gradle.kts"].map((f) => readFileSync(join(dir, f), "utf8"));
+    assert.match(files[2]!, /implementation\("com\.github\.guillecura:direct-push:v\d+\.\d+\.\d+"\)/);
+
+    const again = await runIn(dir, args, []);
+    assert.equal(again.code, 0, again.stderr);
+    assert.doesNotMatch(again.stderr, /^ *✓ (?!.*already there).*$/m);
+    assert.match(again.stderr, /✓ android\/app\/build\.gradle\.kts \(already there\)/);
+    assert.deepEqual(["web/public/sw.js", "android/settings.gradle.kts", "android/app/build.gradle.kts"].map((f) => readFileSync(join(dir, f), "utf8")), files);
+
+    // Answered no to each: nothing changes. Nowhere with no app: says so, exits 1.
+    const none = await runIn(dir, ["app"], ["n", "n"]);
+    assert.match(none.stderr, /No app chosen/);
+    const empty = mkdtempSync(join(tmpdir(), "direct-push-app-"));
+    const nothing = await runIn(empty, ["app"], []);
+    rmSync(empty, { recursive: true, force: true });
+    assert.equal(nothing.code, 1);
+    assert.match(nothing.stderr, /No app found here/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

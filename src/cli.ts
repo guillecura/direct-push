@@ -1,25 +1,43 @@
 #!/usr/bin/env node
 /**
+ *   direct-push init [--env .env] [--no-check]            the keys a project needs, asked step by step and checked,
+ *                                                         and taken to where the server runs
+ *   direct-push app [--url URL] [--vapid-public-key KEY]  the client added to the apps in this folder
  *   direct-push vapid-keys [--json]                       a new VAPID key pair, for Web Push
  *   direct-push send --apns TOKEN | --fcm TOKEN | --web SUBSCRIPTION [message flags]
  *                                                         one push to one device, to see the keys work
  *
  * `send` reads the credentials from the environment under the names `pushFromEnv` knows (APNS_*, FCM_SERVICE_ACCOUNT,
- * VAPID_*), or from a file with `--env-file`, and goes through `direct-push/node`: APNs over HTTP/2, the environment
+ * VAPID_*), or from a file with `--env` (`--env-file` too, for a file that exists: Node reads that flag itself), and goes through `direct-push/node`: APNs over HTTP/2, the environment
  * learned when the token's isn't given. It prints the result as JSON, and exits 1 unless the service took the push.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { createInterface } from "node:readline";
+import { Stopped, configured, hostHere, init, type InitIO } from "./init.ts";
+import { app, type AppIO } from "./apps.ts";
+import { Terminal, appsHeader, banner, chooseApps, chooseHost, choosePlatforms, stepScreen, style, summaryScreen } from "./tui.ts";
 import { PUSH_SERVICES, apnsFetch, createPush, generateVapidKeys, pushFromEnv, type Device, type Message, type Result } from "./node.ts";
 
-const HELP = `direct-push vapid-keys [--json]
+const HELP = `direct-push init [--env PATH] [--no-check]
+  Asks which platforms (APNs, FCM, Web Push), takes the key files, checks each with Apple and Google (unless
+  --no-check), makes the VAPID pair, ADMIN_TOKEN and CRON_SECRET, and writes them to PATH (.env by default).
+  Then asks where the server runs: for Supabase or Cloudflare Workers it offers to upload PATH as secrets.
+
+direct-push app [--url URL] [--vapid-public-key KEY] [--env PATH]
+  Run in an app's folder: finds the web, Android and iOS/macOS projects under it, and adds the client to those
+  checked (the web's service worker, JitPack and the Gradle dependency, the Swift package), once; the rest is
+  printed as steps. URL is the server's (https://api.example.com/push); the VAPID public key is read from PATH
+  (.env) when it is there, or asked. Without a terminal, every app found and the flags given, nothing is asked.
+
+direct-push vapid-keys [--json]
   A new VAPID key pair for Web Push, as VAPID_PUBLIC_KEY= and VAPID_PRIVATE_KEY= lines (or JSON).
 
 direct-push send (--apns TOKEN [--apns-env sandbox|production] | --fcm TOKEN | --web SUBSCRIPTION)
                  [--title TEXT] [--body TEXT] [--data JSON] [--url URL] [--image URL] [--badge N]
-                 [--collapse-id ID] [--silent] [--env-file PATH]
+                 [--collapse-id ID] [--silent] [--env PATH]
   One push to one device. SUBSCRIPTION is the browser's PushSubscription as JSON ({ endpoint, keys }).
-  The credentials come from the environment (or --env-file):
+  The credentials come from the environment (or --env PATH):
     APNS_KEY_ID APNS_TEAM_ID APNS_PRIVATE_KEY APNS_BUNDLE_ID [APNS_ENV]
     FCM_SERVICE_ACCOUNT
     VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT
@@ -53,7 +71,12 @@ const { positionals, values } = (() => {
         badge: { type: "string" },
         "collapse-id": { type: "string" },
         silent: { type: "boolean" },
+        env: { type: "string" },
+        // Node 24 reads --env-file anywhere on the command line, after the script too, and stops when the file isn't
+        // there: so it's --env here, and --env-file stays for the files that exist.
         "env-file": { type: "string" },
+        "no-check": { type: "boolean" },
+        "vapid-public-key": { type: "string" },
       },
     });
   } catch (error) {
@@ -63,13 +86,29 @@ const { positionals, values } = (() => {
 })();
 const command = positionals[0];
 
-if (values.help || (command !== "vapid-keys" && command !== "send")) {
+if (values.help || (command !== "vapid-keys" && command !== "send" && command !== "init" && command !== "app")) {
   if (command && !values.help) console.error(`Unknown command: ${command}\n`);
   console.log(HELP);
   process.exit(values.help ? 0 : 1);
 }
 
-if (command === "vapid-keys") {
+if (command === "app") {
+  try {
+    process.exitCode = await appCommand();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+} else if (command === "init") {
+  try {
+    process.exitCode = await initCommand();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  } finally {
+    await apnsFetch.close();
+  }
+} else if (command === "vapid-keys") {
   const keys = await generateVapidKeys();
   if (values.json) {
     console.log(JSON.stringify(keys, null, 2));
@@ -92,10 +131,142 @@ if (command === "vapid-keys") {
   }
 }
 
+/**
+ * The questions as lines. On a terminal readline draws the prompt, so editing the answer (a backspace) redraws the
+ * question too; piped answers (a script, a test) are read line by line, since readline's question() drops the ones
+ * that came early. The reader is made at the first question and closed before a screen with keys (`pause`), so a key
+ * goes to one or the other, never both; the next question makes another.
+ */
+function lineReader(term: Terminal | undefined, o: { endIsEnter: boolean }) {
+  let rl: ReturnType<typeof createInterface> | undefined;
+  let lines: AsyncIterator<string> | undefined;
+  const pause = () => {
+    rl?.close();
+    rl = undefined;
+  };
+  const ask = async (q: string) => {
+    if (!rl) {
+      rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY });
+      // Ctrl-C at a question: the terminal back, and out as an interrupt would be.
+      rl.on("SIGINT", () => {
+        pause();
+        term?.close();
+        process.stderr.write("\ndirect-push: stopped, nothing written.\n");
+        process.exit(130);
+      });
+      lines = rl[Symbol.asyncIterator]();
+    }
+    if (rl.terminal) {
+      rl.setPrompt(q);
+      rl.prompt();
+      // What was typed ahead of the questions answers the first, after it like any typed answer.
+      term?.replay();
+    } else process.stderr.write(q);
+    const next = await lines!.next();
+    if (next.done) {
+      // `app` without a terminal or answers: every default (each app found, the flags given).
+      if (o.endIsEnter) {
+        process.stderr.write("\n");
+        return "";
+      }
+      throw new Error("init: no more answers");
+    }
+    return next.value;
+  };
+  return { ask, pause };
+}
+
+/**
+ * On a terminal (stdin and stderr both), a wizard: the welcome and the checklist with keys, then a screen for each
+ * platform's questions, where the server runs, and one for the end. Otherwise (a pipe, a script, a test) the same
+ * questions as lines, each platform a yes or no.
+ */
+async function initCommand(): Promise<number> {
+  const envFile = values.env ?? values["env-file"] ?? ".env";
+  const check = !values["no-check"];
+  const color = !process.env.NO_COLOR;
+  const wizard = Boolean(process.stdin.isTTY && process.stderr.isTTY);
+  const term = wizard ? new Terminal(process.stdin, process.stderr) : undefined;
+  // Coloured only on a terminal: a pipe or a log file gets the words alone.
+  const paint = style(color && Boolean(process.stderr.isTTY));
+  const stopped = (code: number) => {
+    term?.clear("");
+    console.error("direct-push init: stopped, nothing written.");
+    return code;
+  };
+  const reader = lineReader(term, { endIsEnter: false });
+  try {
+    let platforms: Awaited<ReturnType<typeof choosePlatforms>> | undefined;
+    if (term) {
+      // The screens with keys come before the line reader exists: no key goes to both.
+      platforms = await choosePlatforms(term, { color, envFile, configured: configured(envFile) });
+      if (platforms === "quit" || platforms === "interrupt") return stopped(platforms === "quit" ? 0 : 130);
+    } else if (process.stderr.isTTY) {
+      process.stderr.write(banner(color));
+    }
+
+    const io: InitIO = { ask: reader.ask, say: (line, tone) => console.error(tone ? paint[tone](line) : line) };
+    if (term) {
+      io.section = (p, n, of) => term.clear(stepScreen(p, n, of, color));
+      io.summary = (set, left) => term.clear(summaryScreen(set, left, color));
+      io.host = async (here) => {
+        reader.pause();
+        const host = await chooseHost(term, { color, envFile, here });
+        if (host === "quit" || host === "interrupt") throw new Stopped(host === "quit" ? 0 : 130);
+        return host;
+      };
+    }
+    try {
+      return await init(io, { envFile, check, platforms: Array.isArray(platforms) ? platforms : undefined });
+    } catch (error) {
+      if (error instanceof Stopped) return stopped(error.code);
+      throw error;
+    }
+  } finally {
+    reader.pause();
+    term?.close();
+  }
+}
+
+/** `direct-push app`: the apps checklist with keys on a terminal, plain questions otherwise; works with no keys at all. */
+async function appCommand(): Promise<number> {
+  const color = !process.env.NO_COLOR;
+  const wizard = Boolean(process.stdin.isTTY && process.stderr.isTTY);
+  const term = wizard ? new Terminal(process.stdin, process.stderr) : undefined;
+  const paint = style(color && Boolean(process.stderr.isTTY));
+  const reader = lineReader(term, { endIsEnter: true });
+  const io: AppIO = { ask: reader.ask, say: (line, tone) => console.error(tone ? paint[tone](line) : line) };
+  if (term) {
+    io.apps = async (found) => {
+      const apps = await chooseApps(term, found, { color });
+      if (apps === "quit" || apps === "interrupt") throw new Stopped(apps === "quit" ? 0 : 130);
+      return apps;
+    };
+    io.chosen = (apps) => term.clear(appsHeader(apps, color));
+  }
+  try {
+    return await app(io, {
+      cwd: process.cwd(),
+      url: values.url,
+      vapidPublicKey: values["vapid-public-key"],
+      envFile: values.env ?? values["env-file"],
+    });
+  } catch (error) {
+    if (!(error instanceof Stopped)) throw error;
+    term?.clear("");
+    console.error("direct-push app: stopped, nothing changed.");
+    return error.code;
+  } finally {
+    reader.pause();
+    term?.close();
+  }
+}
+
 async function send(): Promise<number> {
   const device = deviceFromFlags();
   const message = messageFromFlags();
-  if (values["env-file"]) loadEnvFile(values["env-file"]);
+  const file = values.env ?? values["env-file"];
+  if (file) loadEnvFile(file);
 
   // Wrong credentials throw here, with what is wrong with them (never their contents).
   const options = pushFromEnv(process.env);

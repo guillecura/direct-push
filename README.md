@@ -3,6 +3,15 @@
 **Push notifications from your own backend.** Straight to Apple (APNs), Google (FCM HTTP v1) and the browsers (Web Push), with no Firebase Admin SDK, no Expo, no third-party service and zero dependencies: WebCrypto and fetch, on Deno, Node, Bun and Workers.
 
 ```sh
+npx direct-push init
+# → asks which platforms, takes the .p8 and the service account, checks them with Apple and Google,
+#   makes the Web Push keys, writes it all to .env, and asks where the server runs: for Supabase or
+#   Cloudflare Workers it shows the secrets command and runs it if you say so (no value is ever printed)
+
+npx direct-push app
+# → in an app's folder: finds the web, Android and iOS/macOS projects, and adds the client to those you
+#   check (the web's sw.js, JitPack and the Gradle dependency, the Swift package), once; the rest as steps
+
 npx direct-push vapid-keys
 # → VAPID_PUBLIC_KEY=… and VAPID_PRIVATE_KEY=…, a key pair for Web Push
 
@@ -358,6 +367,8 @@ The server is also `register(userId, device, meta?)`, `unregister(token, userId?
 
 One package, three clients, all in this repository. Each gives this device as the server takes it, `POST`s it to `{basePath}/devices` with whatever headers your `authorize` reads, and `DELETE`s it there at sign-out.
 
+`npx direct-push app`, run in an app's folder (it needs no keys), finds the projects under it (three folders down) and, for each one checked, does what can be done safely and only once, so running it again changes nothing: the web gets a `sw.js` in its `public/` (or `static/`) folder, direct-push/sw's built code with the listeners, served as it is, unless the site already has a worker of its own there; Android gets JitPack in `settings.gradle(.kts)` and the dependency in the app module (through `gradle/libs.versions.toml` when there is one); a `Package.swift` gets the package. An Xcode project's `.pbxproj` is left to Xcode. What is left, the code below with your server's URL and VAPID public key in it, is printed. `--url` and `--vapid-public-key` answer its questions ahead (the key is also read from `.env` when it is there).
+
 | Platform | Install from this repository |
 | --- | --- |
 | The web (a page and its service worker) | npm: `direct-push/web`, `direct-push/sw` |
@@ -451,7 +462,7 @@ The device goes up with `env` left out, so the server learns it from APNs instea
 
 ```kotlin
 // settings.gradle.kts: dependencyResolutionManagement { repositories { maven("https://jitpack.io") } }
-// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.1")
+// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.2")
 import io.directpush.DirectPush
 import io.directpush.PermissionRequester
 
@@ -477,13 +488,13 @@ Each client sends its device (`{"platform":"apns","token":…}`, `{"platform":"f
 
 ## Keys
 
-They belong on the server, never in an app or a repository (the `.gitignore` here leaves out `*.p8` and service accounts). Each variable takes the file's contents, or base64 of them for a secret store that dislikes newlines; the `.p8` also with its line breaks written as `\n`.
+`npx direct-push init` goes through all of this step by step and writes the env file; what follows is what it asks for. They belong on the server, never in an app or a repository (the `.gitignore` here leaves out `*.p8` and service accounts). Each variable takes the file's contents, or base64 of them for a secret store that dislikes newlines; the `.p8` also with its line breaks written as `\n`.
 
 - **APNs**: in Apple's developer site, **Certificates, Identifiers & Profiles › Keys**, a new key with **Apple Push Notifications service (APNs)** on; if asked, for both environments, since a token is tried in either. The `.p8` downloads once. `APNS_KEY_ID` is the key's id, `APNS_TEAM_ID` the team's (**Membership details**), `APNS_BUNDLE_ID` the app's bundle id and `APNS_PRIVATE_KEY` the file. A key for the whole team serves every one of its apps. `APNS_ENV=sandbox` only makes a device of unknown environment try the sandbox first.
 - **FCM**: in the Firebase console, **Project settings › Service accounts › Generate new private key**: a JSON file, which is `FCM_SERVICE_ACCOUNT`, whole. It must be the project the Android app's `google-services.json` is from; a token of another project answers `SENDER_ID_MISMATCH`.
 - **Web Push**: `npx direct-push vapid-keys` prints `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`>> .env` appends just them; a pair in standard base64, padded, is taken too). `VAPID_SUBJECT` is a `mailto:` or `https:` address the push services can reach you at; Apple's refuses any other kind. The public key also goes to the page, as `subscribe`'s `vapidPublicKey`.
 
-`npx direct-push send` tries them: one push to one device, with what the service answered (`--env-file .env` reads them from a file; `--help` lists the rest). Do it before pointing the server at real devices: a wrong bundle id, Firebase project or VAPID key answers `config` there, and nothing will reach that platform until it is fixed.
+`npx direct-push send` tries them: one push to one device, with what the service answered (`--env .env` reads them from a file; `--help` lists the rest). Do it before pointing the server at real devices: a wrong bundle id, Firebase project or VAPID key answers `config` there, and nothing will reach that platform until it is fixed.
 
 ## Develop
 
