@@ -1,6 +1,6 @@
 {
   "name": "direct-push",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Push notifications from your own backend: straight to Apple (APNs), Google (FCM HTTP v1) and browsers (Web Push), with no Firebase Admin SDK, no Expo, no third-party service and zero dependencies. A device registry and an outbox with retries on SQLite, Postgres (Supabase, Neon) or Cloudflare D1; Node, Deno, Bun, Workers. Clients for iOS (Swift), Android (Kotlin) and the web.",
   "keywords": [
     "android",
@@ -27,7 +27,7 @@
   ],
   "license": "MIT",
   "author": "Guille Cura",
-  "homepage": "https://github.com/guillecura/direct-push",
+  "homepage": "https://whitebear.io/en/oss/direct-push",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/guillecura/direct-push.git"
@@ -82,7 +82,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "skills"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",

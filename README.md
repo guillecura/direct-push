@@ -1,5 +1,24 @@
 # direct-push
 
+<!-- header: whitebear.io leaves this block out of the docs, which have their own -->
+<p align="center">
+  <a href="https://whitebear.io/en/oss/direct-push"><img src="https://whitebear.io/og/oss/direct-push.en.png" alt="direct-push: push notifications from your own backend, straight to Apple, Google and the browsers" width="760"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/direct-push"><img src="https://img.shields.io/npm/v/direct-push?style=flat-square&color=111317&labelColor=111317" alt="npm version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/npm/l/direct-push?style=flat-square&color=111317&labelColor=111317" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-111317?style=flat-square&labelColor=111317" alt="zero dependencies">
+</p>
+
+<p align="center">
+  <a href="https://whitebear.io/en/oss/direct-push"><b>Website</b></a> ·
+  <a href="https://whitebear.io/en/oss/direct-push/docs"><b>Docs</b></a> ·
+  <a href="https://www.npmjs.com/package/direct-push"><b>npm</b></a> ·
+  <a href="https://github.com/guillecura/direct-push"><b>GitHub</b></a>
+</p>
+<!-- /header -->
+
 **Push notifications from your own backend.** Straight to Apple (APNs), Google (FCM HTTP v1) and the browsers (Web Push), with no Firebase Admin SDK, no Expo, no third-party service and zero dependencies: WebCrypto and fetch, on Deno, Node, Bun and Workers.
 
 ```sh
@@ -46,6 +65,7 @@ What each one gets from APNs' sandbox (a POST to `/3/device/00` with no provider
 - [The server](#the-server)
 - [Connect an app](#connect-an-app)
 - [Keys](#keys)
+- [With an AI agent](#with-an-ai-agent)
 - [Develop](#develop)
 - [Credits](#credits)
 
@@ -462,7 +482,7 @@ The device goes up with `env` left out, so the server learns it from APNs instea
 
 ```kotlin
 // settings.gradle.kts: dependencyResolutionManagement { repositories { maven("https://jitpack.io") } }
-// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.2")
+// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.3")
 import io.directpush.DirectPush
 import io.directpush.PermissionRequester
 
@@ -495,6 +515,17 @@ Each client sends its device (`{"platform":"apns","token":…}`, `{"platform":"f
 - **Web Push**: `npx direct-push vapid-keys` prints `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`>> .env` appends just them; a pair in standard base64, padded, is taken too). `VAPID_SUBJECT` is a `mailto:` or `https:` address the push services can reach you at; Apple's refuses any other kind. The public key also goes to the page, as `subscribe`'s `vapidPublicKey`.
 
 `npx direct-push send` tries them: one push to one device, with what the service answered (`--env .env` reads them from a file; `--help` lists the rest). Do it before pointing the server at real devices: a wrong bundle id, Firebase project or VAPID key answers `config` there, and nothing will reach that platform until it is fixed.
+
+## With an AI agent
+
+The package ships a [Claude Code skill](skills/direct-push/SKILL.md): when to use which import, the wizards, and the rules
+that keep keys out of code. Copy it into the project and Claude reads it when the task calls for it:
+
+```sh
+mkdir -p .claude/skills && cp -r node_modules/direct-push/skills/direct-push .claude/skills/
+```
+
+Other agents can read the same file, or this README at `node_modules/direct-push/README.md`.
 
 ## Develop
 
