@@ -530,6 +530,14 @@ npx direct-push skill --dir .agents/skills  # another agent's folder
 repository: `npx skills add guillecura/direct-push`. Other agents can read the same file, or this README at
 `node_modules/direct-push/README.md`.
 
+In Claude Code it is also a plugin, from [Whitebear's marketplace](https://github.com/guillecura/skills), which follows
+each release:
+
+```
+/plugin marketplace add guillecura/skills
+/plugin install direct-push@whitebear
+```
+
 ## Develop
 
 ```sh
