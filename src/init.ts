@@ -20,6 +20,7 @@ import { base64, utf8 } from "./senders/base64.ts";
 import { importSigner } from "./senders/jwt.ts";
 import { serviceAccount } from "./senders/fcm.ts";
 import { createPush, generateVapidKeys, pushFromEnv, type Device, type EnvPushOptions } from "./node.ts";
+import { offerSkill } from "./skill.ts";
 
 export type Platform = "apns" | "fcm" | "web";
 
@@ -235,6 +236,7 @@ export async function init(io: InitIO, o: InitOptions): Promise<number> {
       "And try a device: npx direct-push send --apns TOKEN (or --fcm, --web) --env " + o.envFile,
     ].join("\n"),
   );
+  await offerSkill(io, { cwd });
   return 0;
 }
 

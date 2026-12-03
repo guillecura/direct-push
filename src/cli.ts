@@ -3,6 +3,7 @@
  *   direct-push init [--env .env] [--no-check]            the keys a project needs, asked step by step and checked,
  *                                                         and taken to where the server runs
  *   direct-push app [--url URL] [--vapid-public-key KEY]  the client added to the apps in this folder
+ *   direct-push skill [--dir DIR]                         the coding agents' skill copied into this project
  *   direct-push vapid-keys [--json]                       a new VAPID key pair, for Web Push
  *   direct-push send --apns TOKEN | --fcm TOKEN | --web SUBSCRIPTION [message flags]
  *                                                         one push to one device, to see the keys work
@@ -16,6 +17,7 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline";
 import { Stopped, configured, hostHere, init, type InitIO } from "./init.ts";
 import { app, type AppIO } from "./apps.ts";
+import { installSkill } from "./skill.ts";
 import { Terminal, appsHeader, banner, chooseApps, chooseHost, choosePlatforms, stepScreen, style, summaryScreen } from "./tui.ts";
 import { PUSH_SERVICES, apnsFetch, createPush, generateVapidKeys, pushFromEnv, type Device, type Message, type Result } from "./node.ts";
 
@@ -29,6 +31,11 @@ direct-push app [--url URL] [--vapid-public-key KEY] [--env PATH]
   checked (the web's service worker, JitPack and the Gradle dependency, the Swift package), once; the rest is
   printed as steps. URL is the server's (https://api.example.com/push); the VAPID public key is read from PATH
   (.env) when it is there, or asked. Without a terminal, every app found and the flags given, nothing is asked.
+
+direct-push skill [--dir DIR]
+  Copies the skill for coding agents (which import where, the wizards, and the rules that keep keys out of code)
+  into .claude/skills/direct-push, where Claude Code reads it; --dir for another agent's folder (.agents/skills). A
+  copy there that differs is replaced only after a yes. app and init offer it too. Or: npx skills add guillecura/direct-push
 
 direct-push vapid-keys [--json]
   A new VAPID key pair for Web Push, as VAPID_PUBLIC_KEY= and VAPID_PRIVATE_KEY= lines (or JSON).
@@ -77,6 +84,7 @@ const { positionals, values } = (() => {
         "env-file": { type: "string" },
         "no-check": { type: "boolean" },
         "vapid-public-key": { type: "string" },
+        dir: { type: "string" },
       },
     });
   } catch (error) {
@@ -86,7 +94,7 @@ const { positionals, values } = (() => {
 })();
 const command = positionals[0];
 
-if (values.help || (command !== "vapid-keys" && command !== "send" && command !== "init" && command !== "app")) {
+if (values.help || (command !== "vapid-keys" && command !== "send" && command !== "init" && command !== "app" && command !== "skill")) {
   if (command && !values.help) console.error(`Unknown command: ${command}\n`);
   console.log(HELP);
   process.exit(values.help ? 0 : 1);
@@ -95,6 +103,13 @@ if (values.help || (command !== "vapid-keys" && command !== "send" && command !=
 if (command === "app") {
   try {
     process.exitCode = await appCommand();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+} else if (command === "skill") {
+  try {
+    process.exitCode = await skillCommand();
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
@@ -225,6 +240,17 @@ async function initCommand(): Promise<number> {
   } finally {
     reader.pause();
     term?.close();
+  }
+}
+
+/** `direct-push skill`: the package's skill copied into this project (a yes before replacing a copy that differs). */
+async function skillCommand(): Promise<number> {
+  const paint = style(!process.env.NO_COLOR && Boolean(process.stderr.isTTY));
+  const reader = lineReader(undefined, { endIsEnter: true });
+  try {
+    return await installSkill({ ask: reader.ask, say: (line, tone) => console.error(tone ? paint[tone](line) : line) }, { cwd: process.cwd(), dir: values.dir });
+  } finally {
+    reader.pause();
   }
 }
 

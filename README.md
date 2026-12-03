@@ -482,7 +482,7 @@ The device goes up with `env` left out, so the server learns it from APNs instea
 
 ```kotlin
 // settings.gradle.kts: dependencyResolutionManagement { repositories { maven("https://jitpack.io") } }
-// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.3")
+// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.4")
 import io.directpush.DirectPush
 import io.directpush.PermissionRequester
 
@@ -518,14 +518,17 @@ Each client sends its device (`{"platform":"apns","token":…}`, `{"platform":"f
 
 ## With an AI agent
 
-The package ships a [Claude Code skill](skills/direct-push/SKILL.md): when to use which import, the wizards, and the rules
-that keep keys out of code. Copy it into the project and Claude reads it when the task calls for it:
+The package ships a [skill for coding agents](skills/direct-push/SKILL.md): when to use which import, the wizards, and
+the rules that keep keys out of code. Put it in the project and Claude Code reads it when the task calls for it:
 
 ```sh
-mkdir -p .claude/skills && cp -r node_modules/direct-push/skills/direct-push .claude/skills/
+npx direct-push skill                       # into .claude/skills/direct-push (a copy there that differs is replaced only after a yes)
+npx direct-push skill --dir .agents/skills  # another agent's folder
 ```
 
-Other agents can read the same file, or this README at `node_modules/direct-push/README.md`.
+`init` and `app` offer it as their last step. With the [skills CLI](https://github.com/vercel-labs/skills), from this
+repository: `npx skills add guillecura/direct-push`. Other agents can read the same file, or this README at
+`node_modules/direct-push/README.md`.
 
 ## Develop
 

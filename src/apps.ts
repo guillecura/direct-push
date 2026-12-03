@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { readEnvFile, yes, type InitIO } from "./init.ts";
+import { offerSkill } from "./skill.ts";
 
 export type AppKind = "web" | "android" | "apple";
 
@@ -497,6 +498,7 @@ export async function app(io: AppIO, o: AppOptions): Promise<number> {
       else io.say(`  ${++n}. ${step}`);
     }
   }
+  await offerSkill(io, { cwd: o.cwd });
   return 0;
 }
 

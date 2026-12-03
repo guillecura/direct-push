@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +61,7 @@ test("--help, an unknown command, an unknown flag", async () => {
   assert.equal(help.code, 0);
   assert.match(help.stdout, /direct-push vapid-keys/);
   assert.match(help.stdout, /direct-push send/);
+  assert.match(help.stdout, /^direct-push skill \[--dir DIR\]/m);
   const none = await run([]);
   assert.equal(none.code, 1);
   assert.match(none.stdout, /direct-push send/);
@@ -152,6 +153,7 @@ test("init asks for each platform's keys, checks them, and writes them to the en
       "y", "'sa.json'",                                                                        // FCM, a dragged path in quotes
       "", "nope", "you@example.com",                                                           // Web Push: an email becomes mailto:
       "9", "",                                                                                 // where the server runs: Enter is Later
+      "n",                                                                                     // the skill for coding agents
     ]);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(r.stdout, "", "nothing on stdout, and no secret anywhere in the output");
@@ -175,7 +177,7 @@ test("init asks for each platform's keys, checks them, and writes them to the en
     assert.ok(!r.stderr.includes(vars.APNS_PRIVATE_KEY!) && !r.stderr.includes(vars.ADMIN_TOKEN!));
 
     // Again: everything is configured, so each defaults to keeping it, and nothing changes.
-    const again = await runIn(dir, ["init", "--no-check"], ["", "", "", "1"]);
+    const again = await runIn(dir, ["init", "--no-check"], ["", "", "", "1", "n"]);
     assert.equal(again.code, 0, again.stderr);
     assert.match(again.stderr, /Nothing to change/);
     assert.match(again.stderr, /Your own server reads \.env; nothing to upload/);
@@ -183,6 +185,41 @@ test("init asks for each platform's keys, checks them, and writes them to the en
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("skill: copied into .claude/skills, said where; the same copy left; a different one replaced only after a yes; --dir for another agent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "direct-push-skill-"));
+  try {
+    const shipped = readFileSync(new URL("../skills/direct-push/SKILL.md", import.meta.url), "utf8");
+    const target = join(dir, ".claude", "skills", "direct-push", "SKILL.md");
+    const first = await runIn(dir, ["skill"], []);
+    assert.equal(first.code, 0, first.stderr);
+    assert.equal(first.stdout, "");
+    assert.equal(first.stderr, "  ✓ The skill is in .claude/skills/direct-push/SKILL.md.\n    Claude Code reads it when a task calls for it.\n    Another agent's folder: npx direct-push skill --dir .agents/skills\n");
+    assert.equal(readFileSync(target, "utf8"), shipped);
+    assert.match((await runIn(dir, ["skill"], [])).stderr, /✓ \.claude\/skills\/direct-push\/SKILL\.md is there already, this version's\./);
+    writeFileSync(target, shipped + "\nMy own note.\n");
+    const kept = await runIn(dir, ["skill"], []);
+    assert.match(kept.stderr, /\.claude\/skills\/direct-push\/SKILL\.md isn't this version's \(edited, or older\)\.\n {2}Replace it\? \[y\/N\]/);
+    assert.match(kept.stderr, /Left as it is\./);
+    assert.match(readFileSync(target, "utf8"), /My own note/, "Enter keeps it");
+    const replaced = await runIn(dir, ["skill"], ["y"]);
+    assert.match(replaced.stderr, /✓ The skill is in \.claude\/skills\/direct-push\/SKILL\.md\./);
+    assert.equal(readFileSync(target, "utf8"), shipped);
+    const other = await runIn(dir, ["skill", "--dir", ".agents/skills"], []);
+    assert.equal(other.stderr, "  ✓ The skill is in .agents/skills/direct-push/SKILL.md.\n    An agent that reads skills from .agents/skills finds it there.\n");
+    assert.equal(readFileSync(join(dir, ".agents", "skills", "direct-push", "SKILL.md"), "utf8"), shipped);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the skill's layout is what npx skills add reads: skills/<name>/SKILL.md, its name the folder's, a description", () => {
+  const text = readFileSync(new URL("../skills/direct-push/SKILL.md", import.meta.url), "utf8");
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
+  assert.match(front, /^name: direct-push$/m);
+  const description = /^description: (.+)$/m.exec(front)?.[1] ?? "";
+  assert.ok(description.length > 50 && description.length <= 1024, description);
 });
 
 test("app adds the client to the apps found, once: run again, it changes nothing", async () => {
@@ -205,6 +242,9 @@ test("app adds the client to the apps found, once: run again, it changes nothing
     assert.match(r.stderr, /"https:\/\/api\.acme\.dev\/push\/devices"/);
     assert.match(r.stderr, new RegExp(`vapidPublicKey: "${"B".repeat(87)}",`));
     assert.ok(!r.stderr.includes("secret-private-value"));
+    assert.match(r.stderr, /The direct-push skill for coding agents, in \.claude\/skills\/direct-push\/\? \[Y\/n\]/);
+    assert.match(r.stderr, /✓ The skill is in \.claude\/skills\/direct-push\/SKILL\.md\./);
+    assert.ok(existsSync(join(dir, ".claude", "skills", "direct-push", "SKILL.md")));
     const files = ["web/public/sw.js", "android/settings.gradle.kts", "android/app/build.gradle.kts"].map((f) => readFileSync(join(dir, f), "utf8"));
     assert.match(files[2]!, /implementation\("com\.github\.guillecura:direct-push:v\d+\.\d+\.\d+"\)/);
 
@@ -212,6 +252,7 @@ test("app adds the client to the apps found, once: run again, it changes nothing
     assert.equal(again.code, 0, again.stderr);
     assert.doesNotMatch(again.stderr, /^ *✓ (?!.*already there).*$/m);
     assert.match(again.stderr, /✓ android\/app\/build\.gradle\.kts \(already there\)/);
+    assert.doesNotMatch(again.stderr, /skill/, "there already, the same: not offered again");
     assert.deepEqual(["web/public/sw.js", "android/settings.gradle.kts", "android/app/build.gradle.kts"].map((f) => readFileSync(join(dir, f), "utf8")), files);
 
     // Answered no to each: nothing changes. Nowhere with no app: says so, exits 1.
