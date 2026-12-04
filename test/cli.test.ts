@@ -209,6 +209,13 @@ test("skill: copied into .claude/skills, said where; the same copy left; a diffe
     const other = await runIn(dir, ["skill", "--dir", ".agents/skills"], []);
     assert.equal(other.stderr, "  ✓ The skill is in .agents/skills/direct-push/SKILL.md.\n    An agent that reads skills from .agents/skills finds it there.\n");
     assert.equal(readFileSync(join(dir, ".agents", "skills", "direct-push", "SKILL.md"), "utf8"), shipped);
+    const elsewhere = mkdtempSync(join(tmpdir(), "direct-push-skill-abs-"));
+    try {
+      await runIn(dir, ["skill", "--dir", elsewhere], []);
+      assert.equal(readFileSync(join(elsewhere, "direct-push", "SKILL.md"), "utf8"), shipped);   // an absolute --dir is that folder
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

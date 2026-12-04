@@ -6,7 +6,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { yes, type InitIO } from "./init.ts";
 
@@ -42,7 +42,8 @@ export function skillState(source: string, target: string): "missing" | "same" |
 /** The skill copied in: asks before replacing a copy that differs; says where it went. */
 export async function installSkill(io: Pick<InitIO, "ask" | "say">, o: SkillOptions): Promise<number> {
   const source = o.source ?? SKILL_SOURCE;
-  const target = join(o.cwd, o.dir ?? SKILL_HOME, "direct-push");
+  // resolve, not join: an absolute --dir is that folder, not one under the project.
+  const target = resolve(o.cwd, o.dir ?? SKILL_HOME, "direct-push");
   const shown = relative(o.cwd, target) || ".";
   const state = skillState(source, target);
   if (state === "same") {
@@ -70,7 +71,7 @@ export async function installSkill(io: Pick<InitIO, "ask" | "say">, o: SkillOpti
 
 /** The last step of `app` and `init`: the skill offered (yes unless told), or nothing said when it is there already. */
 export async function offerSkill(io: Pick<InitIO, "ask" | "say">, o: SkillOptions): Promise<void> {
-  const target = join(o.cwd, o.dir ?? SKILL_HOME, "direct-push");
+  const target = resolve(o.cwd, o.dir ?? SKILL_HOME, "direct-push");
   const state = skillState(o.source ?? SKILL_SOURCE, target);
   if (state === "same") return;
   io.say("");
