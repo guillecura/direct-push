@@ -1,6 +1,6 @@
 {
   "name": "direct-push",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Push notifications from your own backend: straight to Apple (APNs), Google (FCM HTTP v1) and browsers (Web Push), with no Firebase Admin SDK, no Expo, no third-party service and zero dependencies. A device registry and an outbox with retries on SQLite, Postgres (Supabase, Neon) or Cloudflare D1; Node, Deno, Bun, Workers. Clients for iOS (Swift), Android (Kotlin) and the web.",
   "keywords": [
     "android",
