@@ -91,9 +91,9 @@ Edge Functions run on Deno, whose fetch reaches APNs as it is. One function is t
 ```ts
 // supabase/functions/push/index.ts
 import postgres from "npm:postgres@3";
-import { pushFromEnv } from "npm:direct-push@1";
-import { createPushServer } from "npm:direct-push@1/server";
-import { postgresJsSql } from "npm:direct-push@1/postgres";
+import { pushFromEnv } from "npm:direct-push@1.0.5";
+import { createPushServer } from "npm:direct-push@1.0.5/server";
+import { postgresJsSql } from "npm:direct-push@1.0.5/postgres";
 
 const server = createPushServer({
   sql: postgresJsSql(postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false })),

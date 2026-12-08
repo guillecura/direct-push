@@ -91,7 +91,8 @@
     "test": "node --test test/*.test.ts",
     "test:deno": "deno test --no-lock --allow-env --allow-net test/deno/",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "version": "node scripts/version.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",

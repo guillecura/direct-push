@@ -4,7 +4,7 @@
 //
 // The answers are yours to keep: delete a device that is `dead`, store an APNs token's `env` when one comes back.
 // The server (../push) does that itself.
-import { createPush, pushFromEnv, type Device, type Message } from "npm:direct-push@1";
+import { createPush, pushFromEnv, type Device, type Message } from "npm:direct-push@1.0.5";
 
 const push = createPush(pushFromEnv((name) => Deno.env.get(name)));
 const secret = Deno.env.get("SEND_SECRET") ?? "";

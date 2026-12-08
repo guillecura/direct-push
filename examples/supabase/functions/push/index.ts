@@ -4,9 +4,9 @@
 // The devices and the outbox go in your project's own Postgres (push_devices, push_outbox), beside your tables, so
 // your SQL can queue pushes too (see ../../README.md). Deno's fetch speaks HTTP/2, so APNs works as it is.
 import postgres from "npm:postgres@3";
-import { pushFromEnv } from "npm:direct-push@1";
-import { createPushServer } from "npm:direct-push@1/server";
-import { postgresJsSql } from "npm:direct-push@1/postgres";
+import { pushFromEnv } from "npm:direct-push@1.0.5";
+import { createPushServer } from "npm:direct-push@1.0.5/server";
+import { postgresJsSql } from "npm:direct-push@1.0.5/postgres";
 
 // The pooler takes no prepared statements.
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false });
