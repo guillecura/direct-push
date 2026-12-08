@@ -91,9 +91,9 @@ Edge Functions run on Deno, whose fetch reaches APNs as it is. One function is t
 ```ts
 // supabase/functions/push/index.ts
 import postgres from "npm:postgres@3";
-import { pushFromEnv } from "npm:direct-push@1.0.5";
-import { createPushServer } from "npm:direct-push@1.0.5/server";
-import { postgresJsSql } from "npm:direct-push@1.0.5/postgres";
+import { pushFromEnv } from "npm:direct-push@1.0.6";
+import { createPushServer } from "npm:direct-push@1.0.6/server";
+import { postgresJsSql } from "npm:direct-push@1.0.6/postgres";
 
 const server = createPushServer({
   sql: postgresJsSql(postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false })),
@@ -482,7 +482,7 @@ The device goes up with `env` left out, so the server learns it from APNs instea
 
 ```kotlin
 // settings.gradle.kts: dependencyResolutionManagement { repositories { maven("https://jitpack.io") } }
-// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.5")
+// build.gradle.kts:    implementation("com.github.guillecura:direct-push:v1.0.6")
 import io.directpush.DirectPush
 import io.directpush.PermissionRequester
 

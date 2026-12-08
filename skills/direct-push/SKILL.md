@@ -20,7 +20,7 @@ https://whitebear.io/en/oss/direct-push/docs. Read the section you need there be
 
 | Runtime | APNs | Import |
 | --- | --- | --- |
-| Deno, Supabase Edge Functions | yes | `npm:direct-push@1.0.5`, `npm:direct-push@1.0.5/server`, `npm:direct-push@1.0.5/postgres` |
+| Deno, Supabase Edge Functions | yes | `npm:direct-push@1.0.6`, `npm:direct-push@1.0.6/server`, `npm:direct-push@1.0.6/postgres` |
 | Node 22.18+, Bun (servers, Vercel, Netlify, Lambda) | yes, over `node:http2` | `direct-push/node` for `createPush`, plus `direct-push/server` |
 | Cloudflare Workers | no | `direct-push/worker` (FCM and Web Push only) |
 | Browser | | `direct-push/web` (subscribe), `direct-push/sw` (the service worker) |
